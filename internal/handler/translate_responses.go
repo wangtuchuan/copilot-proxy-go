@@ -71,8 +71,8 @@ func translateToResponses(req *AnthropicRequest, extraPrompt string) (*Responses
 				json.Unmarshal(t.InputSchema, &params)
 			}
 			tools = append(tools, map[string]any{
-				"type": "function",
-				"name": t.Name,
+				"type":        "function",
+				"name":        t.Name,
 				"description": t.Description,
 				"parameters":  params,
 			})
@@ -143,15 +143,16 @@ func translateMsgToResponsesInput(role string, blocks []ContentBlock, model stri
 			case "thinking":
 				// Thinking blocks with @ in signature are Responses API reasoning items
 				if strings.Contains(b.Signature, "@") {
+					if b.Thinking == "" || b.Thinking == "Thinking..." {
+						continue
+					}
 					parts := strings.SplitN(b.Signature, "@", 2)
 					item := ResponsesInput{
 						Type:             "reasoning",
 						ID:               parts[1],
 						EncryptedContent: parts[0],
 					}
-					if b.Thinking != "" && b.Thinking != "Thinking..." {
-						item.Summary = []SummaryItem{{Type: "summary_text", Text: b.Thinking}}
-					}
+					item.Summary = []SummaryItem{{Type: "summary_text", Text: b.Thinking}}
 					items = append(items, item)
 				}
 				// Other thinking blocks are skipped for Responses translation
@@ -226,23 +227,30 @@ func buildResponsesContent(blocks []ContentBlock) any {
 		case "text":
 			parts = append(parts, map[string]string{"type": "input_text", "text": b.Text})
 		case "image":
-			if b.Source != nil {
-				url := fmt.Sprintf("data:%s;base64,%s", b.Source.MediaType, b.Source.Data)
-				parts = append(parts, map[string]any{
-					"type":   "input_image",
-					"url":    url,
-					"detail": "auto",
-				})
+			if part := buildResponsesImagePart(b.Source); part != nil {
+				parts = append(parts, part)
 			}
 		}
 	}
 	return parts
 }
 
+func buildResponsesImagePart(source *ImageSource) map[string]any {
+	if source == nil {
+		return nil
+	}
+	url := fmt.Sprintf("data:%s;base64,%s", source.MediaType, source.Data)
+	return map[string]any{
+		"type":      "input_image",
+		"image_url": url,
+		"detail":    "auto",
+	}
+}
+
 // parseSystemPromptForResponses builds the system instructions for the Responses API.
 // It appends extraPrompt to the first block before joining with spaces (matching TS).
 func parseSystemPromptForResponses(raw json.RawMessage, extraPrompt string) string {
-	if raw == nil || len(raw) == 0 {
+	if len(raw) == 0 {
 		return extraPrompt
 	}
 	// Try as string
@@ -298,13 +306,8 @@ func convertToolResultContentForResponses(raw json.RawMessage) any {
 					"text": b.Text,
 				})
 			case "image":
-				if b.Source != nil {
-					url := fmt.Sprintf("data:%s;base64,%s", b.Source.MediaType, b.Source.Data)
-					result = append(result, map[string]any{
-						"type":   "input_image",
-						"url":    url,
-						"detail": "auto",
-					})
+				if part := buildResponsesImagePart(b.Source); part != nil {
+					result = append(result, part)
 				}
 			}
 		}
